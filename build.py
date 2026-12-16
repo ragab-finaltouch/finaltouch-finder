@@ -49,7 +49,8 @@ CATS = [
       "rag", "stable-diffusion", "chatbot", "workflow-automation", "computer-vision"], 1000),
     ("video", "فيديو وصوت", "Video & Audio",
      ["video-editor", "video-processing", "ffmpeg", "audio-editor", "screen-recorder",
-      "animation", "motion-graphics", "subtitles", "media-server", "music-production"], 1000),
+      "animation", "motion-graphics", "subtitles", "media-server", "music-production",
+      "downloader", "video-downloader", "youtube-dl", "streaming", "video-player"], 1000),
     ("docs", "مستندات وملاحظات", "Docs & Notes",
      ["pdf", "ocr", "note-taking", "markdown", "documentation", "notes", "ebook",
       "knowledge-base", "wiki", "latex"], 1000),
@@ -119,6 +120,25 @@ CAT_PRIOR = {
             "school", "quiz", "learn", "exam"],
     "mcp": ["mcp", "وكيل ذكي", "ام سي بي", "skills", "مهارات"],
 }
+
+CAT_ORDER = ["edu", "mcp", "video", "docs", "design", "sec", "web", "ai", "apps", "dev"]
+
+
+def cat_for(item, curated_entry, default="dev"):
+    """Curated override first, then the repo's own topics, then the searches that found it.
+    Specialised categories (edu, mcp, video, docs, design, sec) beat generic ones (ai, apps, dev)."""
+    if curated_entry and curated_entry.get("cat"):
+        return curated_entry["cat"]
+    topics = {t.lower() for t in (item.get("topics") or [])}
+    for cid in CAT_ORDER:
+        if topics & set(CAT_META[cid]["topics"]):
+            return cid
+    found = item.get("_cats") or ([item["_cat"]] if item.get("_cat") else [])
+    for cid in CAT_ORDER:
+        if cid in found:
+            return cid
+    return default
+
 
 # ---------------------------------------------------------------- http
 def gh(path, params=None, tries=3):
@@ -333,13 +353,13 @@ def collect(limit_topics=0, offline=False):
         if not repo or repo.lower() in seen:
             continue
         cur = curated.get(repo.lower())
-        cat = it.get("_cat") or (cur or {}).get("cat") or "dev"
+        cat = cat_for(it, cur, it.get("_cat") or "dev")
         if cat not in CAT_META:
             cat = "dev"
         t = tool_from(it, cat, curated)
         if cur:
             t["ar"] = cur.get("ar", t["ar"])
-            t["cat"] = cur.get("cat", t["cat"])
+            t["cat"] = cur.get("cat") or t["cat"]
             t["attack"] = cur.get("attack", t["attack"])
             if cur.get("kw"):
                 t["kw"] = list(dict.fromkeys(t["kw"] + cur["kw"]))[:18]
@@ -979,9 +999,7 @@ def main():
     (OUT / "about.html").write_text(render_about(tools), "utf-8")
     (OUT / "privacy.html").write_text(render_privacy(), "utf-8")
     (OUT / "all.html").write_text(render_all(tools), "utf-8")
-    (OUT / "404.html").write_text(shell("مش موجود — Finder", "الصفحة مش موجودة",
-                                        '<h1>الصفحة مش موجودة</h1><p><a href="/finaltouch-finder/index.html">رجوع للبحث</a></p>',
-                                        "", "404.html"), "utf-8")
+
     # categories
     (OUT / "c").mkdir(exist_ok=True)
     by_cat = {}
@@ -989,6 +1007,17 @@ def main():
         by_cat.setdefault(t["cat"], []).append(t)
     for cid, items in by_cat.items():
         (OUT / "c" / ("%s.html" % cid)).write_text(render_cat(cid, items), "utf-8")
+    cat_links = "".join('<a class="chip" href="%sc/%s.html">%s</a>' % (BASE_URL, cid, E(CAT_META[cid]["ar"]))
+                        for cid in by_cat)
+    notfound = f"""
+<h1>الصفحة دي مش موجودة</h1>
+<p class="lede">يمكن الرابط قديم أو الأداة اتشالت من الكتالوج. جرّب من هنا:</p>
+<div class="btns"><a class="big" href="{BASE_URL}">دوّر على أداة</a>
+<a class="ghost" href="{BASE_URL}all.html">كل الأدوات ({len(tools):,})</a></div>
+<h2>الأقسام</h2>
+<div class="chips">{cat_links}</div>
+"""
+    (OUT / "404.html").write_text(shell("مش موجود — Finder", "الصفحة مش موجودة", notfound, "", "404.html"), "utf-8")
     # needs
     (OUT / "need").mkdir(exist_ok=True)
     for n in live_needs:
