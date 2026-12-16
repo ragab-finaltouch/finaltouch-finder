@@ -27,10 +27,13 @@ def load(p, default):
 
 
 def main():
-    budget = 30
+    budget = 400
+    maxsec = 0
     for i, a in enumerate(sys.argv):
         if a == "--budget":
             budget = int(sys.argv[i + 1])
+        if a == "--max-seconds":
+            maxsec = int(sys.argv[i + 1])
     DATA.mkdir(exist_ok=True)
     raw = load(RAW, [])
     state = load(STATE, {"topics": [], "repos": []})
@@ -47,7 +50,7 @@ def main():
             key = cat + ":" + topic
             if key in state["topics"]:
                 continue
-            if calls >= budget or time.time() - t0 > 95:
+            if calls >= budget or (maxsec and time.time() - t0 > maxsec):
                 RAW.write_text(json.dumps(raw, ensure_ascii=False), "utf-8")
                 STATE.write_text(json.dumps(state), "utf-8")
                 print("paused after %d calls; topics %d/%d" %
@@ -78,7 +81,7 @@ def main():
                 continue
             wanted[low] = (curated.get(low, {}).get("cat") or B.NEED_CAT.get(n["slug"], "apps"))
     for repo, cat in wanted.items():
-        if calls >= budget or time.time() - t0 > 95:
+        if calls >= budget or (maxsec and time.time() - t0 > maxsec):
             RAW.write_text(json.dumps(raw, ensure_ascii=False), "utf-8")
             STATE.write_text(json.dumps(state), "utf-8")
             print("paused in needs: %d left" % (len(wanted) - len([r for r in state["repos"]])))
