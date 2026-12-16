@@ -374,7 +374,7 @@ def trending(tools):
         ranked = sorted(tools, key=lambda t: -by_repo.get(t["repo"], 0))
         ranked = [t for t in ranked if by_repo.get(t["repo"], 0) > 0][:12]
         return ranked, "delta"
-    top = sorted(tools, key=lambda t: -t["stars"])[:12]
+    top = sorted(tools, key=lambda t: (0 if t["ar"] else 1, -t["stars"]))[:12]
     return top, "top"
 
 
