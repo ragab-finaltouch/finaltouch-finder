@@ -36,7 +36,7 @@ OK_LIC = {
     "Unlicense", "MPL-2.0", "GPL-2.0", "GPL-3.0", "LGPL-2.1", "LGPL-3.0", "AGPL-3.0",
     "EPL-2.0", "BSL-1.0", "CC0-1.0", "GPL-2.0-only", "GPL-3.0-only", "AGPL-3.0-only",
     "LGPL-2.1-only", "LGPL-3.0-only", "GPL-2.0-or-later", "GPL-3.0-or-later", "AGPL-3.0-or-later",
-    "CC-BY-4.0", "CC-BY-SA-4.0", "Artistic-2.0", "PostgreSQL", "X11",
+    "CC-BY-4.0", "CC-BY-SA-4.0", "Artistic-2.0", "PostgreSQL", "X11", "EUPL-1.2", "EUPL-1.1", "OFL-1.1",
 }
 COPYLEFT = {"GPL-2.0", "GPL-3.0", "AGPL-3.0", "GPL-2.0-only", "GPL-3.0-only", "AGPL-3.0-only",
             "LGPL-2.1", "LGPL-3.0", "LGPL-2.1-only", "LGPL-3.0-only", "GPL-2.0-or-later",
@@ -69,14 +69,14 @@ CATS = [
      ["security-tools", "encryption", "privacy", "vulnerability-scanner", "firewall",
       "authentication", "secrets-management"], 800),
     ("edu", "أدوات للمدرسين", "Teaching Tools",
-     ["education", "elearning", "quiz", "flashcards", "language-learning",
+     ["elearning", "quiz", "flashcards", "language-learning",
       "learning-management-system", "school"], 500),
     ("mcp", "سيرفرات MCP ومهارات الوكيل", "MCP & Agent Skills",
      ["mcp-server", "model-context-protocol", "agent-skills", "claude-skills"], 300),
 ]
 CAT_META = {c[0]: {"ar": c[1], "en": c[2], "topics": c[3], "min": c[4]} for c in CATS}
 
-BAD_TOPICS = {"awesome", "awesome-list", "tutorial", "tutorials", "course", "courses", "learning",
+BAD_TOPICS = {"awesome", "awesome-list", "tutorial", "tutorials", "course", "courses",
               "interview", "roadmap", "books", "cheatsheet", "cheatsheets", "resources", "dotfiles",
               "leetcode", "education-resources", "list", "guide", "handbook", "hacking",
               "pentesting", "exploit", "exploits", "malware", "red-team", "redteam",
@@ -116,7 +116,7 @@ CAT_PRIOR = {
     "sec": ["امان", "أمان", "حماية", "تشفير", "خصوصية", "اختراق", "ثغرات", "security",
             "encryption", "privacy", "vpn", "firewall"],
     "edu": ["مدرس", "مدرسين", "تعليم", "طلبة", "امتحان", "كويز", "شرح", "تعلم", "teacher",
-            "school", "education", "quiz", "learn", "exam"],
+            "school", "quiz", "learn", "exam"],
     "mcp": ["mcp", "وكيل ذكي", "ام سي بي", "skills", "مهارات"],
 }
 
@@ -159,20 +159,10 @@ def search_topic(topic, cat, min_stars):
 
 
 
-def detect_license(repo):
-    """When GitHub cannot name the licence (NOASSERTION), read the licence endpoint."""
-    j = gh("/repos/%s/license" % repo)
-    if not j:
-        return ""
-    spdx = ((j.get("license") or {}).get("spdx_id") or "")
-    if spdx and spdx not in ("NOASSERTION", "Other"):
-        return spdx
-    import base64
-    try:
-        t = base64.b64decode((j.get("content") or "").replace("\n", "")).decode("utf-8", "ignore")[:4000]
-    except Exception:  # noqa: BLE001
-        return ""
+def _lic_from_text(t):
     low = t.lower()
+    if not low.strip():
+        return ""
     if "business source" in low or "commons clause" in low or "elastic license" in low or "non-commercial" in low:
         return ""
     if "gnu affero general public license" in low:
@@ -189,7 +179,39 @@ def detect_license(repo):
         return "BSD-3-Clause"
     if "mozilla public license" in low:
         return "MPL-2.0"
+    if "european union public licence" in low:
+        return "EUPL-1.2"
     return ""
+
+
+def detect_license(repo):
+    """Read the repo's own licence when GitHub cannot name it (NOASSERTION / no LICENSE detected)."""
+    import base64
+    j = gh("/repos/%s/license" % repo)
+    if j:
+        spdx = ((j.get("license") or {}).get("spdx_id") or "")
+        if spdx and spdx not in ("NOASSERTION", "Other"):
+            return spdx
+        try:
+            txt = base64.b64decode((j.get("content") or "").replace("\n", "")).decode("utf-8", "ignore")[:6000]
+        except Exception:  # noqa: BLE001
+            txt = ""
+        got = _lic_from_text(txt)
+        if got:
+            return got
+    for name in ("LICENSE", "LICENSE.txt", "LICENSE.md", "COPYING", "COPYING.txt", "license.txt", "LICENCE"):
+        c = gh("/repos/%s/contents/%s" % (repo, name))
+        if not c or "content" not in c:
+            continue
+        try:
+            txt = base64.b64decode(c["content"]).decode("utf-8", "ignore")[:6000]
+        except Exception:  # noqa: BLE001
+            continue
+        got = _lic_from_text(txt)
+        if got:
+            return got
+    return ""
+
 
 # ---------------------------------------------------------------- collect
 def latin_ok(s):
@@ -793,8 +815,11 @@ def render_tool(t, alts, needs_of):
     alt_html = "".join(row(a, prefix, show_cat=False) for a in alts)
     need_html = "".join('<a class="chip" href="../../need/%s.html">%s</a>' % (E(n["slug"]), E(n["ar"]))
                         for n in needs_of)
+    hp = t["homepage"] or ""
+    if hp and not hp.startswith(("http://", "https://")):
+        hp = "https://" + hp.lstrip("/")
     home = ('<p class="hint">الموقع: <a href="%s" rel="nofollow noopener" target="_blank">%s</a></p>'
-            % (E(t["homepage"]), E(t["homepage"]))) if t["homepage"] else ""
+            % (E(hp), E(hp))) if hp else ""
     body = f"""
 <p class="crumb"><a href="../../index.html">Finder</a> / <a href="../../c/{t['cat']}.html">{E(CAT_META[t['cat']]['ar'])}</a> / {E(t['name'])}</p>
 <div class="tool-head">
@@ -880,6 +905,9 @@ def main():
         if a == "--limit-topics":
             limit = int(sys.argv[i + 1])
     offline = "--offline" in sys.argv
+    if OUT.exists():
+        import shutil
+        shutil.rmtree(OUT)
     OUT.mkdir(exist_ok=True)
     (OUT / "assets").mkdir(exist_ok=True)
     (OUT / "data").mkdir(exist_ok=True)
