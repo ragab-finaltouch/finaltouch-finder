@@ -1,0 +1,4 @@
+_site/
+data/raw.json
+data/fetch_state.json
+__pycache__/
