@@ -38,6 +38,8 @@ def main():
     raw = load(RAW, [])
     state = load(STATE, {"topics": [], "repos": []})
     seen = {x["full_name"].lower() for x in raw}
+    cats = {x["full_name"].lower(): set(x.get("_cats") or ([x["_cat"]] if x.get("_cat") else []))
+            for x in raw}
     curated = {k.lower(): v for k, v in
                json.loads((B.ROOT / "curated.json").read_text("utf-8")).items()
                if not k.startswith("_")}
@@ -51,6 +53,8 @@ def main():
             if key in state["topics"]:
                 continue
             if calls >= budget or (maxsec and time.time() - t0 > maxsec):
+                for x in raw:
+                    x["_cats"] = sorted(cats.get(x["full_name"].lower(), set()))
                 RAW.write_text(json.dumps(raw, ensure_ascii=False), "utf-8")
                 STATE.write_text(json.dumps(state), "utf-8")
                 print("paused after %d calls; topics %d/%d" %
@@ -60,8 +64,12 @@ def main():
             added = 0
             for it in got:
                 k = it["full_name"].lower()
-                if k in seen or not B.keep(it, cat, min_stars):
+                if k in seen:
+                    cats.setdefault(k, set()).add(cat)
                     continue
+                if not B.keep(it, cat, min_stars):
+                    continue
+                cats[k] = {cat}
                 seen.add(k)
                 it["_cat"] = cat
                 raw.append(it)
@@ -107,6 +115,8 @@ def main():
         seen.add(repo)
         print("  + need repo %-40s %s" % (repo, it.get("stargazers_count")), flush=True)
         time.sleep(0.2)
+    for x in raw:
+        x["_cats"] = sorted(cats.get(x["full_name"].lower(), set()))
     RAW.write_text(json.dumps(raw, ensure_ascii=False), "utf-8")
     STATE.write_text(json.dumps(state), "utf-8")
     print("done: raw %d, topics %d, need repos %d" % (len(raw), len(state["topics"]), len(state["repos"])))
