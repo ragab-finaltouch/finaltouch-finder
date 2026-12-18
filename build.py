@@ -123,6 +123,16 @@ CAT_PRIOR = {
 
 CAT_ORDER = ["edu", "mcp", "video", "docs", "design", "sec", "web", "ai", "apps", "dev"]
 
+# order the categories appear in on the site — everyday needs first for an Arabic
+# visitor (video/audio, design, documents), teaching tools high because most of the
+# audience are teachers, and the technical niches (security, MCP) last.
+HOME_ORDER = ["video", "design", "docs", "edu", "ai", "apps", "web", "dev", "sec", "mcp"]
+
+# repos that are notes/guides/lists rather than usable tools — kept out of "trending"
+JUNK_TREND = re.compile(r"(best.?practice|cheat|awesome|tutorial|roadmap|handbook|dotfiles|"
+                        r"practice|curriculum|interview|boilerplate|starter|examples?$|"
+                        r"notes$|guide$|list$|lists$|docs$)", re.I)
+
 
 def cat_for(item, curated_entry, default="dev"):
     """Curated override first, then the repo's own topics, then the searches that found it.
@@ -269,6 +279,21 @@ def keep(item, cat, min_stars):
     return True
 
 
+_AR = None
+
+
+def ar_map():
+    """Arabic descriptions translated offline into ar_desc.json (survives the daily rebuild)."""
+    global _AR
+    if _AR is None:
+        try:
+            _AR = {k.lower(): v for k, v in
+                   json.loads((ROOT / "ar_desc.json").read_text("utf-8")).items()}
+        except Exception:  # noqa: BLE001
+            _AR = {}
+    return _AR
+
+
 def tool_from(item, cat, curated):
     repo = item["full_name"]
     low = repo.lower()
@@ -292,7 +317,8 @@ def tool_from(item, cat, curated):
         "stars": int(item.get("stargazers_count") or 0),
         "lic": ((item.get("license") or {}).get("spdx_id") or ""),
         "en": desc_en[:220],
-        "ar": cur.get("ar", ""),
+        "ar": cur.get("ar") or ar_map().get(low) or ("" if desc_en else
+                                                     "أداة %s مفتوحة المصدر" % CAT_META[cat]["ar"]),
         "kw": out[:18],
         "attack": attack,
         "curated": bool(cur),
@@ -370,32 +396,71 @@ def collect(limit_topics=0, offline=False):
 
 
 # ---------------------------------------------------------------- trending
+def trend_ok(t):
+    """Only real, usable tools belong in the trending list."""
+    if t.get("attack") or t["stars"] < 800:
+        return False
+    if not t.get("en") or len(t["en"]) < 30:
+        return False
+    if JUNK_TREND.search(t["repo"]) or JUNK_TREND.search(t["name"] or ""):
+        return False
+    return True
+
+
 def trending(tools):
+    """Star growth since the oldest snapshot inside the last 7 days.
+
+    Returns (items, info): items = [{"t": tool, "d": stars gained, "pct": percent}]
+    sorted by growth; info = {"mode": "delta"|"top", "base": date, "days": n}.
+    Also appends today's snapshot to stars_history.json (the workflow commits it)."""
     hist_path = ROOT / "stars_history.json"
-    hist = {}
-    if hist_path.exists():
-        try:
-            hist = json.loads(hist_path.read_text("utf-8"))
-        except Exception:  # noqa: BLE001
-            hist = {}
-    prev_dates = sorted(d for d in hist if d < TODAY)
-    by_repo = {}
-    if prev_dates:
-        base = hist[prev_dates[-1]]
+    try:
+        hist = json.loads(hist_path.read_text("utf-8"))
+    except Exception:  # noqa: BLE001
+        hist = {}
+    today_d = datetime.date.fromisoformat(TODAY)
+    prev = sorted(d for d in hist if d < TODAY)
+    items, info = [], {"mode": "top", "base": "", "days": 0}
+    if prev:
+        window = [d for d in prev if (today_d - datetime.date.fromisoformat(d)).days <= 7]
+        base_date = window[0] if window else prev[-1]
+        base = hist[base_date]
+        days = (today_d - datetime.date.fromisoformat(base_date)).days
         for t in tools:
             old = base.get(t["repo"])
-            if old:
-                by_repo[t["repo"]] = t["stars"] - old
+            if not old or not trend_ok(t):
+                continue
+            d = t["stars"] - old
+            if d <= 0:
+                continue
+            items.append({"t": t, "d": d, "pct": 100.0 * d / max(1, old)})
+        if len(items) >= 8:
+            items.sort(key=lambda x: (-x["d"], -x["t"]["stars"]))
+            info = {"mode": "delta", "base": base_date, "days": days}
+        else:
+            items = []
     hist[TODAY] = {t["repo"]: t["stars"] for t in tools}
     keep_dates = sorted(hist)[-90:]
     hist = {d: hist[d] for d in keep_dates}
     hist_path.write_text(json.dumps(hist, separators=(",", ":")), "utf-8")
-    if by_repo:
-        ranked = sorted(tools, key=lambda t: -by_repo.get(t["repo"], 0))
-        ranked = [t for t in ranked if by_repo.get(t["repo"], 0) > 0][:12]
-        return ranked, "delta"
-    top = sorted(tools, key=lambda t: (0 if t["ar"] else 1, -t["stars"]))[:12]
-    return top, "top"
+    if info["mode"] == "top":
+        pool = [t for t in tools if trend_ok(t)]
+        pool.sort(key=lambda t: (0 if t["ar"] else 1, -t["stars"]))
+        items = [{"t": t, "d": 0, "pct": 0.0} for t in pool[:50]]
+    return items, info
+
+
+def window_label(info):
+    if info["mode"] != "delta":
+        return ""
+    d = info["days"]
+    if d <= 1:
+        return "آخر يوم"
+    if d == 2:
+        return "آخر يومين"
+    if d <= 10:
+        return "آخر %d أيام" % d
+    return "آخر %d يوم" % d
 
 
 # ---------------------------------------------------------------- html
@@ -476,6 +541,11 @@ header{position:sticky;top:0;z-index:20;background:rgba(8,14,28,.9);border-botto
 .mark{width:26px;height:26px;border-radius:8px;background:linear-gradient(135deg,var(--blue),var(--org));
 display:grid;place-items:center;color:#fff;font-size:13px;font-weight:900}
 .sp{flex:1}
+.nav{display:flex;gap:13px;font-size:13.5px}
+.nav a{color:#9fb6d8}
+.row .up{color:var(--ok);font-size:12.5px;font-weight:700;margin-top:3px;direction:ltr;unicode-bidi:isolate}
+.row .up .pc{color:#7ee2a8;font-weight:600;margin-inline-start:5px}
+@media(max-width:560px){.nav{display:none}}
 .tbtn{background:var(--card2);border:1px solid var(--line);color:var(--tx);border-radius:9px;
 padding:6px 11px;font:inherit;font-size:13px;cursor:pointer}
 .hero{padding:26px 0 8px}
@@ -682,6 +752,7 @@ def shell(title, desc, body, prefix="", canonical="", lang_note=""):
 <header><div class="wrap hrow">
 <a class="brand" href="{prefix}index.html"><span class="mark">F</span> Finder <span class="pill">Final Touch</span></a>
 <span class="sp"></span>
+<nav class="nav"><a href="{prefix}trending.html">الأكثر صعودًا</a><a href="{prefix}all.html">كل الأدوات</a></nav>
 <button class="tbtn" id="langbtn" type="button">English</button>
 </div></header>
 <main class="wrap">
@@ -746,7 +817,43 @@ def row(t, prefix, show_cat=True):
             '<div class="st">★ %s</div></a>') % (tool_url(t, prefix), E(t["name"]), pills, E(d), star(t["stars"]))
 
 
-def render_home(tools, trend, trend_mode, needs):
+def row_up(item, prefix):
+    t = item["t"]
+    d = t["ar"] or t["en"]
+    up = ""
+    if item["d"]:
+        up = '<div class="up">▲ %s%s</div>' % (
+            star(item["d"]),
+            ('<span class="pc">%+.1f%%</span>' % item["pct"]) if item["pct"] >= 0.1 else "")
+    return ('<a class="row" href="%s"><div><div class="nm">%s<span class="pill">%s</span></div>'
+            '<div class="ds">%s</div></div><div class="st">★ %s%s</div></a>') % (
+        tool_url(t, prefix), E(t["name"]), E(CAT_META[t["cat"]]["ar"]), E(d), star(t["stars"]), up)
+
+
+def render_trending(items, info, total):
+    prefix = ""
+    wl = window_label(info)
+    if info["mode"] == "delta":
+        lede = ("الأدوات دي نجومها على GitHub زادت أكتر من غيرها في %s. "
+                "الترتيب بيتحسب لوحده مع كل تحديث يومي للموقع." % wl)
+        note = "المقارنة من %s لحد %s، من %s أداة في الكتالوج." % (info["base"], TODAY, "{:,}".format(total))
+    else:
+        lede = "لسه مفيش تاريخ نجوم كفاية للمقارنة، فالترتيب هنا بالنجوم الإجمالية. الصعود بيتحسب من بكره."
+        note = ""
+    rows = "".join(row_up(it, prefix) for it in items)
+    body = f"""
+<p class="crumb"><a href="index.html">Finder</a> / الأكثر صعودًا</p>
+<h1>الأكثر صعودًا على GitHub</h1>
+<p class="lede">{E(lede)}</p>
+<div class="list">{rows}</div>
+<p class="hint">{E(note)}</p>
+<p class="hint"><a href="index.html">رجوع للبحث</a> · <a href="all.html">كل الأدوات</a></p>
+"""
+    return shell("الأكثر صعودًا — Finder", "أدوات مفتوحة المصدر نجومها بتزيد على GitHub، محدثة يوميًا.",
+                 body, prefix, "trending.html")
+
+
+def render_home(tools, trend, info, needs):
     prefix = ""
     by_cat = {}
     for t in tools:
@@ -754,15 +861,17 @@ def render_home(tools, trend, trend_mode, needs):
     cats_html = "".join(
         '<a class="cat" href="c/%s.html"><b>%s</b><small>%d أداة</small></a>'
         % (cid, E(CAT_META[cid]["ar"]), len(by_cat.get(cid, [])))
-        for cid, _, _, _, _ in CATS if by_cat.get(cid))
+        for cid in HOME_ORDER if by_cat.get(cid))
     ex = ["عايز أحول فيديو mp4 وأصغّر حجمه", "برنامج محاسبة للمحل", "أدير كلمات السر بتاعي",
           "أقرأ PDF وأطلع منه نص", "بديل فوتوشوب مجاني", "موقع لبيع منتجات", "تطبيق ملاحظات",
           "أدوات للمدرس"]
     chips = "".join('<button class="chip" type="button" data-ex="%s">%s</button>' % (E(x), E(x)) for x in ex)
     need_chips = "".join(
         '<a class="chip" href="need/%s.html">%s</a>' % (E(n["slug"]), E(n["ar"])) for n in needs[:14])
-    trend_title = "الأكثر صعودًا هذا الأسبوع" if trend_mode == "delta" else "الأكثر نجومًا في الكتالوج"
-    trend_html = "".join(row(t, prefix) for t in trend)
+    wl = window_label(info)
+    trend_title = ("الأكثر صعودًا <span>%s</span>" % wl) if info["mode"] == "delta" \
+        else "الأكثر نجومًا في الكتالوج"
+    trend_html = "".join(row_up(it, prefix) for it in trend[:8])
     body = f"""
 <section class="hero">
 <h1>اكتب محتاج <em>إيه</em><br>وهنقولك أنسب أداة مفتوحة المصدر</h1>
@@ -778,6 +887,7 @@ def render_home(tools, trend, trend_mode, needs):
 <div id="results"></div>
 <h2>{trend_title}</h2>
 <div class="list">{trend_html}</div>
+<p class="hint"><a href="trending.html">شوف الخمسين الأكثر صعودًا</a></p>
 <h2>الأقسام</h2>
 <div class="grid">{cats_html}</div>
 <h2>محتاج حاجة زي إيه؟ <span>اضغط وتشوف الأدوات</span></h2>
@@ -991,11 +1101,12 @@ def main():
     for n in live_needs:
         for t in n["items"]:
             needs_of.setdefault(t["repo"].lower(), []).append(n)
-    trend, mode = trending(tools)
+    trend, tinfo = trending(tools)
 
     (OUT / "assets" / "style.css").write_text(CSS, "utf-8")
     (OUT / "assets" / "app.js").write_text(JS, "utf-8")
-    (OUT / "index.html").write_text(render_home(tools, trend, mode, live_needs), "utf-8")
+    (OUT / "index.html").write_text(render_home(tools, trend, tinfo, live_needs), "utf-8")
+    (OUT / "trending.html").write_text(render_trending(trend, tinfo, len(tools)), "utf-8")
     (OUT / "about.html").write_text(render_about(tools), "utf-8")
     (OUT / "privacy.html").write_text(render_privacy(), "utf-8")
     (OUT / "all.html").write_text(render_all(tools), "utf-8")
@@ -1046,7 +1157,7 @@ def main():
     }
     (OUT / "data" / "search.json").write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), "utf-8")
     # sitemap + robots
-    urls = ["index.html", "about.html", "privacy.html", "all.html"]
+    urls = ["index.html", "trending.html", "about.html", "privacy.html", "all.html"]
     urls += ["c/%s.html" % cid for cid in by_cat]
     urls += ["need/%s.html" % n["slug"] for n in live_needs]
     urls += ["t/%s.html" % t["repo"] for t in tools]
