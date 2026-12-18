@@ -436,6 +436,7 @@ def trending(tools):
             items.append({"t": t, "d": d, "pct": 100.0 * d / max(1, old)})
         if len(items) >= 8:
             items.sort(key=lambda x: (-x["d"], -x["t"]["stars"]))
+            items = items[:60]
             info = {"mode": "delta", "base": base_date, "days": days}
         else:
             items = []
