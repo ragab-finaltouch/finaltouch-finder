@@ -30,16 +30,18 @@ jobs:
         run: |
           rm -f data/fetch_state.json data/raw.json
           python3 fetch.py --budget 400
+      - name: Translate new descriptions into Arabic
+        run: python3 translate.py --missing 600
       - name: Build the static site
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python3 build.py --offline
-      - name: Commit star history
+      - name: Commit star history and new translations
         run: |
           git config user.name "finder-bot"
           git config user.email "finder-bot@users.noreply.github.com"
-          git add stars_history.json
-          git diff --cached --quiet || git commit -m "تحديث نجوم الأدوات"
+          git add stars_history.json ar_desc.json
+          git diff --cached --quiet || git commit -m "تحديث نجوم الأدوات + ترجمة الأوصاف الجديدة"
           git push || true
       - uses: actions/configure-pages@v5
         with:
